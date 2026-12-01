@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from x3daily import calendar_ics, gold, news, quotes, vi, weather
+from x3daily import calendar_ics, gold, net, news, quotes, vi, weather
 from x3daily.config import QUOTES_FILE, VN
 
 FX = Path(__file__).parent / "fixtures"
@@ -90,6 +90,24 @@ def test_weather_parse_fixture():
 def test_weather_codes():
     assert weather.describe(81) == "Mưa rào"
     assert weather.describe(12345) == "Không rõ"
+
+
+def test_weather_retries_then_skips(monkeypatch):
+    raw = (FX / "openmeteo.json").read_bytes()
+    calls = []
+
+    def flaky(url, **kw):
+        calls.append(url)
+        if len(calls) == 1:
+            raise net.FetchError("TimeoutError")
+        return raw
+
+    monkeypatch.setattr(weather, "RETRY_DELAY", 0)
+    monkeypatch.setattr(net, "get", flaky)
+    assert len(weather.fetch_all()) == len(weather.CITIES)
+    assert len(calls) == len(weather.CITIES) + 1
+    monkeypatch.setattr(net, "get", lambda url, **kw: (_ for _ in ()).throw(net.FetchError("down")))
+    assert weather.fetch_all() == []
 
 
 # ---- news ----

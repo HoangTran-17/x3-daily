@@ -2,11 +2,16 @@
 import json
 import logging
 import math
+import time
 
 from . import net
 from .config import CITIES, OPEN_METEO_URL
 
 log = logging.getLogger(__name__)
+
+# 02/12/2026: both cities timed out in one Actions run while the API answered minutes later.
+TRIES = 3
+RETRY_DELAY = 5  # seconds
 
 # WMO weather interpretation codes -> short Vietnamese description
 _CODES = {
@@ -42,8 +47,13 @@ def fetch_all():
     """Return the city entries that could be fetched (failed cities are skipped)."""
     out = []
     for c in CITIES:
-        try:
-            out.append(parse(net.get(OPEN_METEO_URL.format(lat=c["lat"], lon=c["lon"])), c["name"]))
-        except Exception as e:
-            log.warning("weather %s: skipped (%s)", c["name"], type(e).__name__)
+        for attempt in range(1, TRIES + 1):
+            try:
+                out.append(parse(net.get(OPEN_METEO_URL.format(lat=c["lat"], lon=c["lon"])), c["name"]))
+                break
+            except Exception as e:
+                if attempt == TRIES:
+                    log.warning("weather %s: skipped (%s)", c["name"], type(e).__name__)
+                else:
+                    time.sleep(RETRY_DELAY)
     return out

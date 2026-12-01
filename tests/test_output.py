@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from x3daily import brief, build, epub, gold, net, news, opds
+from x3daily import brief, build, epub, gold, net, news, opds, weather
 from x3daily.config import BRIEF_MAX_BYTES, VN
 
 FX = Path(__file__).parent / "fixtures"
@@ -172,6 +172,7 @@ def _fake_get(url, timeout=0, max_bytes=0):
 @pytest.fixture
 def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(net, "get", _fake_get)
+    monkeypatch.setattr(weather, "RETRY_DELAY", 0)
     monkeypatch.setattr(build, "SITE_DIR", tmp_path / "_site")
     monkeypatch.setattr(build, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(build, "PRIVATE_DIR", tmp_path / "out-private")
