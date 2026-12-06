@@ -7,7 +7,7 @@ Rotation (stable for a given date, see README): day index d = days since LAIXE_E
 import json
 import os
 
-from .config import LAIXE_ENABLED, LAIXE_EPOCH, LAIXE_FILE
+from .config import LAIXE_ENABLED, LAIXE_EPOCH, LAIXE_EXCLUDE, LAIXE_FILE
 
 
 def enabled():
@@ -32,7 +32,7 @@ def load(path=LAIXE_FILE):
     if len({q["n"] for q in questions}) != len(questions):
         raise ValueError("duplicate question number")
     liet = sorted((q for q in questions if q["liet"]), key=lambda q: q["n"])
-    others = sorted((q for q in questions if not q["liet"]), key=lambda q: q["n"])
+    others = sorted((q for q in questions if not q["liet"] and q["n"] not in LAIXE_EXCLUDE), key=lambda q: q["n"])
     if len(liet) != 60 or not others:
         raise ValueError("expected 60 diem liet questions and a non-empty pool, got %d/%d" % (len(liet), len(others)))
     return liet, others
