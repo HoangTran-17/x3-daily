@@ -10,6 +10,7 @@ from xml.sax.saxutils import escape
 
 from .config import FX_COMPARE_DAYS, GOLD_EPUB_PERIODS, NEWS_SECTIONS
 from .gold import change_vs, reference, to_million_per_luong
+from .laixe import answer
 from .vi import fmt_date_long, fmt_decimal, fmt_percent, fmt_thousands
 
 # CrossVi already adds half a line after each block (extra paragraph spacing), so the
@@ -110,14 +111,35 @@ def _quote_page(quote):
     return _page("Châm ngôn", body)
 
 
-def build(path, day, weather, price, hist, gold_block, news, quote, fx=None, fuel=None):
+def _quiz_page(quiz):
+    body = "<h1>Lý thuyết lái xe B</h1><p>Tự trả lời trước. Đáp án ở trang cuối.</p>"
+    for q in quiz:
+        body += "<h2>Câu %d%s</h2><p>%s</p>" % (q["n"], " (ĐIỂM LIỆT)" if q["liet"] else "", escape(q["de"]))
+        body += "".join("<p>%s</p>" % escape(a["t"]) for a in q["da"])
+    return _page("Lý thuyết lái xe B", body)
+
+
+def _answers_page(quiz):
+    body = "<h1>Đáp án lái xe B</h1>"
+    for q in quiz:
+        body += "<p><b>Câu %d:</b> %s</p>" % (q["n"], escape(answer(q)[1]))  # text starts with "N. "
+    return _page("Đáp án lái xe B", body)
+
+
+def build(path, day, weather, price, hist, gold_block, news, quote, fx=None, fuel=None, quiz=None):
     """Write the EPUB to `path`. `news` is a list of (Item, title, summary, translated);
-    each item goes to the page of its `section`. Every section page is written, even when empty."""
+    each item goes to the page of its `section`. Every section page is written, even when empty.
+    `quiz` (driving-theory questions, may be None) adds a question page before the quote
+    and an answer page as the very last page, so the reader answers before seeing it."""
     pages = [("hom-nay.xhtml", "Thời tiết, giá cả", _today_page(day, weather, price, hist, gold_block, fx, fuel))]
     for sec in NEWS_SECTIONS:
         pages.append((sec["file"] + ".xhtml", sec["title"],
                       _news_page(sec["title"], [n for n in news if n[0].section == sec["file"]])))
+    if quiz:
+        pages.append(("lai-xe.xhtml", "Lý thuyết lái xe B", _quiz_page(quiz)))
     pages.append(("cham-ngon.xhtml", "Châm ngôn", _quote_page(quote)))
+    if quiz:
+        pages.append(("dap-an-lai-xe.xhtml", "Đáp án lái xe B", _answers_page(quiz)))
     title = "Báo sáng %02d/%02d/%d" % (day.day, day.month, day.year)
     uid = "urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "x3-daily/" + day.isoformat()))
     manifest = "".join('<item id="p%d" href="%s" media-type="application/xhtml+xml"/>' % (i, f)

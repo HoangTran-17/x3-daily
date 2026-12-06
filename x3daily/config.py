@@ -1,5 +1,5 @@
 """Static configuration. Secrets come from environment variables, never from this file."""
-from datetime import timedelta, timezone
+from datetime import date, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -112,3 +112,11 @@ FX_COMPARE_DAYS = 91  # "3 months ago", same span as the gold 3-month point
 FUEL_URL = "https://giaxanghomnay.com/"
 FUEL_PRODUCT = "Xăng E10 RON 95 Mức 3"
 EPUB_KEEP = 7
+
+# Driving-theory quiz (licence B) in the EPUB. Data: scripts/import_lai_xe.py. Env X3_LAIXE=1/0 overrides.
+# Off by default: only the 60 "điểm liệt" answers are checked against a second source (tests/fixtures).
+LAIXE_ENABLED = True
+# Normal (non diem-liet) questions kept out of the rotation until checked against an independent source.
+LAIXE_EXCLUDE = frozenset({219})
+LAIXE_FILE = ROOT / "data" / "lai-xe-b.json"
+LAIXE_EPOCH = date(2026, 12, 7)  # day 0 of the rotation; changing it shifts every day's questions

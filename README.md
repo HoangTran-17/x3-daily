@@ -22,6 +22,7 @@ Soạn bản tin mỗi sáng cho máy đọc sách Xteink X3 bằng GitHub Actio
 | `x3daily/calendar_ics.py` | Parse ICS Google Calendar (bí mật) |
 | `x3daily/brief.py` | Ghép `brief.json`, ép ≤4 KB, bản công khai không có `events` |
 | `x3daily/epub.py`, `opds.py` | Báo sáng EPUB + feed OPDS tĩnh |
+| `x3daily/laixe.py` | 3 câu lý thuyết lái xe B mỗi ngày (EPUB), dữ liệu `data/lai-xe-b.json` |
 | `x3daily/build.py` | Điều phối (`python -m x3daily build`) |
 | `x3daily/translate.py` | Dịch tin tiếng Anh sang tiếng Việt bằng Gemini API (tuỳ chọn, `python -m x3daily translate-news`) |
 | `prompts/news_translate.md` | Prompt cho bước Gemini |
@@ -168,6 +169,16 @@ Câu danh nhân do tự diễn đạt lại tiếng Việt, nguồn gốc câu n
 - Sau khi tạo, workflow chạy `x3book tune` rồi `x3book check`. Check lỗi thì bỏ số hôm đó.
 - Pages deploy bằng artifact nên mỗi lần deploy thay cả site. Build tải lại EPUB cũ từ `opds.xml` đang chạy trên Pages (chỉ nhận tên `bao-sang-YYYYMMDD.epub`, host luôn lấy từ `PAGES_BASE_URL`). Lỗi tải thì bỏ qua số đó.
 - `opds.xml`: OPDS 1.2 acquisition feed tĩnh, 7 số gần nhất, link tuyệt đối.
+
+### Lý thuyết lái xe B (3 câu/ngày, mặc định TẮT)
+
+- Bật: đổi `LAIXE_ENABLED = True` trong `x3daily/config.py`. Chạy thử local: env `X3_LAIXE=1` (hoặc `0` để tắt).
+- Mỗi ngày 2 câu điểm liệt + 1 câu thường. `d` = số ngày kể từ `LAIXE_EPOCH` (07/12/2026): điểm liệt ở vị trí `2d`, `2d+1` (mod 60), câu thường ở vị trí `d` (mod 221: bỏ câu 219 chưa có nguồn độc lập, xem `LAIXE_EXCLUDE`), cả hai theo thứ tự số câu.
+- Đủ 60 câu điểm liệt sau mỗi 30 ngày. Không câu nào lặp lại 2 ngày liền. Cùng ngày luôn ra cùng 3 câu.
+- Trang câu hỏi nằm trước "Châm ngôn". Trang đáp án là trang cuối EPUB. Không thêm vào `brief.json`.
+- Dữ liệu: `python scripts/import_lai_xe.py` chép 282 câu không có hình (60 điểm liệt + 222 câu thường) từ repo `dau-ly-thuyet-lai-xe-b`. Nguồn: bộ 600 câu của Cục CSGT, Công văn 2262/CSGT-P5. Nội dung không thuộc giấy phép MIT.
+- Test so 60 câu điểm liệt (số câu + đáp án) với `tests/fixtures/diem_liet_60.json`, trích từ ghi chú đã đối chiếu 2 bản PDF. Câu thường chưa có nguồn thứ hai để so.
+- Dữ liệu lỗi thì bỏ mục này, bản tin vẫn ra.
 
 ### Thêm feed vào máy X3
 

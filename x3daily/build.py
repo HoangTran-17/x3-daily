@@ -8,7 +8,7 @@ import subprocess
 import sys
 from datetime import datetime, timedelta
 
-from . import brief, calendar_ics, epub, fuel, fx, gold, news, opds, quotes, translate, weather
+from . import brief, calendar_ics, epub, fuel, fx, gold, laixe, news, opds, quotes, translate, weather
 from .config import NEWS_HEADLINE_SECTION, DEFAULT_BASE_URL, DEFAULT_DEVICE_BASE_URL, DEVICE_HREF_SUFFIX, GOLD_CSV, PRIVATE_DIR, QUOTES_FILE, SITE_DIR, VN, WORK_DIR
 
 log = logging.getLogger("x3daily")
@@ -88,19 +88,27 @@ def build(now):
         (PRIVATE_DIR / "brief.json").write_bytes(brief.fit(full))
         log.info("calendar: %d events written to the private brief", len(events))
 
-    build_epub(now, wx, price, hist, block, items, quote, base_url, fx.fetch(today), fuel.fetch())
+    build_epub(now, wx, price, hist, block, items, quote, base_url, fx.fetch(today), fuel.fetch(), _load_quiz(today))
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
     (SITE_DIR / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>x3-daily</title>'
         '<p><a href="brief.json">brief.json</a> | <a href="opds.xml">opds.xml</a></p>\n', encoding="utf-8")
 
 
-def build_epub(now, wx, price, hist, block, items, quote, base_url, rates=None, fuel_price=None):
+def _load_quiz(today):
+    try:
+        return laixe.today(today)
+    except Exception as e:
+        log.warning("laixe: skipped (%s)", type(e).__name__)
+        return None
+
+
+def build_epub(now, wx, price, hist, block, items, quote, base_url, rates=None, fuel_price=None, quiz=None):
     today = now.date()
     raw = WORK_DIR / "raw.epub"
     name = opds.epub_name(today)
     try:
-        epub.build(raw, today, wx, price, hist, block or {}, items, quote, rates, fuel_price)
+        epub.build(raw, today, wx, price, hist, block or {}, items, quote, rates, fuel_price, quiz)
         if _run_x3book(raw, SITE_DIR / name):
             log.info("epub: %s written", name)
         else:
