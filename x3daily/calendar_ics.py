@@ -51,9 +51,11 @@ def _tz(tzid):
 def _parse_dt(pd, value):
     """Return (datetime in VN, is_all_day) or None."""
     value = value.strip()
-    if pd.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", value):
-        d = datetime.strptime(value[:8], "%Y%m%d")
+    if re.fullmatch(r"\d{8}", value):
+        d = datetime.strptime(value, "%Y%m%d")
         return d.replace(tzinfo=VN), True
+    if pd.get("VALUE") == "DATE":
+        return None
     m = re.fullmatch(r"(\d{8}T\d{6})(Z?)", value)
     if not m:
         return None
@@ -80,15 +82,18 @@ def events_for_day(ics_text, day):
         p = _props(b)
         if "DTSTART" not in p or p.get("STATUS", ({}, ""))[1].strip().upper() == "CANCELLED":
             continue
-        start = _parse_dt(*p["DTSTART"])
-        if not start:
+        try:
+            start = _parse_dt(*p["DTSTART"])
+            end = _parse_dt(*p["DTEND"]) if "DTEND" in p else None
+        except (ValueError, OverflowError):
+            continue
+        if not start or ("DTEND" in p and not end):
             continue
         start_dt, all_day = start
-        end = _parse_dt(*p["DTEND"]) if "DTEND" in p else None
         if all_day:
             first = start_dt.date()
-            last = (end[0].date() - timedelta(days=1)) if end else first  # DTEND is exclusive
-            last = max(first, last)
+            # DTEND is exclusive for all-day events.
+            last = end[0].date() - timedelta(days=1) if end and end[0].date() > first else first
             if not first <= day <= last:
                 continue
             key, label = "", "Cả ngày"

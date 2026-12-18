@@ -53,6 +53,22 @@ def test_one_week_uses_short_tolerance():
     assert gold.reference(near, TODAY, 7, 2) == (TODAY - timedelta(days=9), gold.Price(13000, 13400))
 
 
+def test_load_history_skips_incomplete_and_invalid_rows(tmp_path):
+    path = tmp_path / "gold.csv"
+    path.write_text(
+        "date,buy,sell\n"
+        "2026-12-17,13800,14200\n"
+        "2026-12-18,13900\n"
+        "2026-12-19,bad,14300\n"
+        "2026-12-20,14000,14400\n",
+        encoding="utf-8",
+    )
+    assert gold.load_history(path) == {
+        date(2026, 12, 17): gold.Price(13800, 14200),
+        date(2026, 12, 20): gold.Price(14000, 14400),
+    }
+
+
 def test_fmt_signed():
     assert vi.fmt_signed(-2.9) == "-2,9" and vi.fmt_signed(1.25) == "+1,3" and vi.fmt_signed(0) == "0,0"
 

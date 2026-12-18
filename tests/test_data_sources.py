@@ -189,14 +189,20 @@ def test_select_limit():
 
 def test_apply_vi_is_defensive():
     it = news.Item("Original title", "https://x/1", NOW, "S", "Original summary")
-    out = news.apply_vi([it, it], [{"i": 0, "t": "Tiêu đề " + "x" * 200, "s": 5}, {"i": "1", "t": "bad"}, "junk"])
+    other = news.Item(it.title, "https://x/2", NOW, "S", it.summary)
+    out = news.apply_vi([it, other], [
+        {"link": it.link, "t": "Tiêu đề " + "x" * 200, "s": 5},
+        {"link": [], "t": "bad"},
+        {"i": 1, "t": "Legacy translation"},
+        "junk",
+    ])
     assert len(out[0][0]) == 90 and out[0][0].endswith("…")
     assert out[0][1] == "Original summary"  # non-string summary ignored
     assert out[0][2] is False  # English summary left -> not counted as translated
     assert out[1] == ("Original title", "Original summary", False)
     assert news.apply_vi([it], None) == [("Original title", "Original summary", False)]
-    assert news.apply_vi([it], [{"i": 0, "t": "Tiêu đề", "s": "Tóm tắt"}]) == [("Tiêu đề", "Tóm tắt", True)]
-    assert "\n" not in news.apply_vi([it], [{"i": 0, "t": "a\nb", "s": "c"}])[0][0]
+    assert news.apply_vi([it], [{"link": it.link, "t": "Tiêu đề", "s": "Tóm tắt"}]) == [("Tiêu đề", "Tóm tắt", True)]
+    assert "\n" not in news.apply_vi([it], [{"link": it.link, "t": "a\nb", "s": "c"}])[0][0]
 
 
 # ---- calendar ----
@@ -215,6 +221,26 @@ def test_ics_other_day_and_garbage():
     text = (FX / "sample.ics").read_text(encoding="utf-8")
     assert [e["t"] for e in calendar_ics.events_for_day(text, date(2026, 11, 4))][-1] == "Ngày mai"
     assert calendar_ics.events_for_day("not an ics file", date(2026, 11, 3)) == []
+
+
+@pytest.mark.parametrize("bad_date", [
+    "DTSTART:20260230T090000Z",
+    "DTSTART;VALUE=DATE:20261103\nDTEND;VALUE=DATE:20261131",
+    "DTSTART;VALUE=DATE:20261103\nDTEND;VALUE=DATE:broken",
+])
+def test_fetch_events_skips_only_events_with_bad_dates(monkeypatch, bad_date):
+    text = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\nDTSTART:20261103T090000\nSUMMARY:First\nEND:VEVENT\n"
+        f"BEGIN:VEVENT\n{bad_date}\nSUMMARY:Bad\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nDTSTART:20261103T140000\nSUMMARY:Second\nEND:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    monkeypatch.setattr(net, "get", lambda url: text.encode("utf-8"))
+    assert calendar_ics.fetch_events("https://example.org/calendar.ics", date(2026, 11, 3)) == [
+        {"time": "09:00", "t": "First"},
+        {"time": "14:00", "t": "Second"},
+    ]
 
 
 # ---- quotes ----

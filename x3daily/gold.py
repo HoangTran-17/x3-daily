@@ -93,7 +93,7 @@ def load_history(path):
             for row in csv.DictReader(f):
                 try:
                     hist[date.fromisoformat(row["date"])] = Price(int(row["buy"]), int(row["sell"]))
-                except (KeyError, ValueError):
+                except (KeyError, TypeError, ValueError):
                     log.warning("gold.csv: skip bad row")
     except FileNotFoundError:
         pass

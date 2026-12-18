@@ -208,9 +208,9 @@ def collect(now):
 
 
 def dump_raw(items):
-    """JSON handed to the optional translation step: index + English text only.
+    """JSON handed to the optional translation step: article link, index and English text.
     Vietnamese items are left out but keep their index in `items`."""
-    return json.dumps([{"i": n, "title": it.title, "summary": it.summary, "source": it.source}
+    return json.dumps([{"i": n, "link": it.link, "title": it.title, "summary": it.summary, "source": it.source}
                        for n, it in enumerate(items) if not is_vietnamese(it)], ensure_ascii=False, indent=1)
 
 
@@ -226,23 +226,23 @@ def load_items(path):
 
 
 def apply_vi(items, vi_data):
-    """Merge optional translation output [{"i": int, "t": str, "s": str}] into items as
+    """Merge optional translation output [{"link": str, "t": str, "s": str}] into items as
     (title, summary, translated) triples.
 
     The output (Gemini or Claude) is untrusted data: wrong types are ignored, lengths are capped,
     and a bad entry falls back to the original English text with translated=False.
     """
-    by_i = {}
+    by_link = {}
     if isinstance(vi_data, list):
         for e in vi_data:
-            if isinstance(e, dict) and isinstance(e.get("i"), int) and not isinstance(e.get("i"), bool):
-                by_i[e["i"]] = e
+            if isinstance(e, dict) and isinstance(e.get("link"), str) and e["link"].strip():
+                by_link[e["link"]] = e
     out = []
-    for n, it in enumerate(items):
+    for it in items:
         if is_vietnamese(it):
             out.append((truncate(_clean(it.title), NEWS_TITLE_MAX), truncate(_clean(it.summary), NEWS_SUMMARY_MAX), True))
             continue
-        e = by_i.get(n, {})
+        e = by_link.get(it.link, {})
         ok_t = isinstance(e.get("t"), str) and bool(e["t"].strip())
         ok_s = isinstance(e.get("s"), str) and bool(e["s"].strip())
         t = e["t"] if ok_t else it.title

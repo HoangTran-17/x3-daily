@@ -45,9 +45,11 @@ def _model():
 
 
 def build_request(raw_items, key, prompt):
+    # Article links stay local because only the original input can identify a translation safely.
+    prompt_items = [{k: v for k, v in item.items() if k != "link"} for item in raw_items]
     body = {
         "systemInstruction": {"parts": [{"text": prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": json.dumps(raw_items, ensure_ascii=False)}]}],
+        "contents": [{"role": "user", "parts": [{"text": json.dumps(prompt_items, ensure_ascii=False)}]}],
         # The schema makes "s" required: on 14/11/2026 the model returned 8 titles with no "s" at all.
         "generationConfig": {"responseMimeType": "application/json", "responseSchema": RESPONSE_SCHEMA,
                              "temperature": 0.2},
@@ -111,7 +113,9 @@ def run(work_dir):
         return 0
     try:
         raw_items = json.loads((work_dir / "news_raw.json").read_text(encoding="utf-8"))
-        vi = translate_items(raw_items, key)
+        links = {item["i"]: item["link"] for item in raw_items if item.get("link")}
+        vi = [{"link": links[e["i"]], "t": e["t"], "s": e["s"]}
+              for e in translate_items(raw_items, key) if e["i"] in links]
     except (TranslateError, OSError, ValueError) as e:
         log.warning("translate: failed (%s)", e if isinstance(e, TranslateError) else type(e).__name__)
         return 1

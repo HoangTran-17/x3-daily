@@ -7,14 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from x3daily import build, translate
+from x3daily import build, news, translate
 
 from test_output import NOW, sandbox  # noqa: F401  (pytest fixture)
 
 FX = Path(__file__).parent / "fixtures"
 KEY = "test-key-should-never-leak"
-RAW = [{"i": 0, "title": "Google launches a new AI model", "summary": "Faster and cheaper.", "source": "Google AI"},
-       {"i": 1, "title": "New AI safety research", "summary": "Testing before release.", "source": "MIT"}]
+RAW = [{"i": 0, "link": "https://example.org/launch", "title": "Google launches a new AI model",
+        "summary": "Faster and cheaper.", "source": "Google AI"},
+       {"i": 1, "link": "https://example.org/safety", "title": "New AI safety research",
+        "summary": "Testing before release.", "source": "MIT"}]
 
 
 def test_parse_response_from_fixture():
@@ -54,7 +56,9 @@ def test_request_sends_key_in_header_only(monkeypatch):
     assert KEY not in req.full_url and KEY.encode() not in req.data
     body = json.loads(req.data)
     assert body["generationConfig"]["responseMimeType"] == "application/json"
-    assert "Google launches" in body["contents"][0]["parts"][0]["text"]
+    prompt_items = json.loads(body["contents"][0]["parts"][0]["text"])
+    assert prompt_items[0]["title"].startswith("Google launches")
+    assert all("link" not in item for item in prompt_items)
 
 
 def test_bad_model_name_is_rejected(monkeypatch):
@@ -79,6 +83,7 @@ def test_run_writes_news_vi(tmp_path, monkeypatch):
     monkeypatch.setattr(translate, "_post", lambda req: (FX / "gemini.json").read_bytes())
     assert translate.run(_work(tmp_path)) == 0
     vi = json.loads((tmp_path / "news_vi.json").read_text(encoding="utf-8"))
+    assert [e["link"] for e in vi] == [e["link"] for e in RAW]
     assert vi[1]["t"] == "Nghiên cứu mới về an toàn AI"
 
 
@@ -138,11 +143,36 @@ def _news_page(sandbox):
         return z.read("OEBPS/hang-ai.xhtml").decode("utf-8")
 
 
-def test_epub_uses_translation_from_fixture(sandbox):
+def test_build_matches_previous_translations_by_article_link(tmp_path, monkeypatch):
+    first = news.Item("First story", "https://example.org/first", NOW, "Source", "First summary")
+    second = news.Item("Second story", "https://example.org/second", NOW, "Source", "Second summary")
+    new = news.Item("New story", "https://example.org/new", NOW, "Source", "New summary")
+    monkeypatch.setattr(build, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(news, "collect", lambda now: [first, second])
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    monkeypatch.setattr(translate, "_post", lambda req: (FX / "gemini.json").read_bytes())
+    build.collect_news(NOW)
+    assert translate.run(tmp_path) == 0
+    translations = translate.parse_response((FX / "gemini.json").read_bytes())
+
+    monkeypatch.setattr(news, "collect", lambda now: [second, new, first])
+    build.collect_news(NOW)
+    monkeypatch.delenv("GOOGLE_API_KEY")
+    assert translate.run(tmp_path) == 0
+
+    assert build._load_news(NOW) == [
+        (second, translations[1]["t"], translations[1]["s"], True),
+        (new, new.title, new.summary, False),
+        (first, translations[0]["t"], translations[0]["s"], True),
+    ]
+
+
+def test_epub_uses_translation_from_fixture(sandbox, monkeypatch):
     work = sandbox / "work"
-    work.mkdir()
-    out = translate.parse_response((FX / "gemini.json").read_bytes())
-    (work / "news_vi.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    build.collect_news(NOW)
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    monkeypatch.setattr(translate, "_post", lambda req: (FX / "gemini.json").read_bytes())
+    assert translate.run(work) == 0
     build.build(NOW)
     page = _news_page(sandbox)
     assert "Google ra mắt mô hình AI mới cho nhà phát triển" in page

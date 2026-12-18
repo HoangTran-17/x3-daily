@@ -6,6 +6,7 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import quote
 
 from x3daily import brief, build, epub, fuel, fx, net, news
 
@@ -14,8 +15,8 @@ NOW = datetime(2026, 11, 14, 4, 10, tzinfo=timezone(timedelta(hours=7)))
 
 
 def _rss(*entries):
-    items = "".join("<item><title>%s</title><link>https://ex.com/%d</link><pubDate>%s</pubDate>"
-                    "<description>Tóm tắt %d</description></item>" % (t, n, d, n)
+    items = "".join("<item><title>%s</title><link>https://ex.com/%s</link><pubDate>%s</pubDate>"
+                    "<description>Tóm tắt %d</description></item>" % (t, quote(t), d, n)
                     for n, (t, d) in enumerate(entries))
     return ('<?xml version="1.0"?><rss version="2.0"><channel>%s</channel></rss>' % items).encode("utf-8")
 
@@ -54,7 +55,8 @@ def test_vietnamese_items_skip_translation_but_keep_their_index(monkeypatch, tmp
     items = news.collect(NOW)
     raw = json.loads(news.dump_raw(items))
     assert [r["i"] for r in raw] == [0, 1, 4]
-    vi = news.apply_vi(items, [{"i": 4, "t": "Fed giữ lãi suất", "s": "Tóm tắt."}])
+    assert [r["link"] for r in raw] == [items[i].link for i in (0, 1, 4)]
+    vi = news.apply_vi(items, [{"link": items[4].link, "t": "Fed giữ lãi suất", "s": "Tóm tắt."}])
     assert vi[3] == ("Lãi suất tiết kiệm giảm", "Tóm tắt 0", True)
     assert vi[4] == ("Fed giữ lãi suất", "Tóm tắt.", True) and vi[0][2] is False
     news.save_items(tmp_path / "n.json", items)
