@@ -1,6 +1,7 @@
 """Static OPDS 1.2 acquisition feed for the latest issues, plus recovery of older issues from Pages."""
 import logging
 import re
+import time
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -14,6 +15,7 @@ log = logging.getLogger(__name__)
 
 EPUB_RE = re.compile(r"^bao-sang-(\d{8})\.epub$")
 ATOM = "{http://www.w3.org/2005/Atom}"
+RETRY_DELAYS = (5, 30)  # seconds; one cron run per day, so ride out short network blips before aborting
 
 
 def epub_name(day):
@@ -25,6 +27,18 @@ def issue_date(filename):
     return datetime.strptime(m.group(1), "%Y%m%d").date() if m else None
 
 
+def _fetch_retry(fetch, url, **kw):
+    for delay in RETRY_DELAYS:
+        try:
+            return fetch(url, **kw)
+        except net.NotFound:
+            raise
+        except Exception as e:
+            log.warning("opds: fetch failed (%s), retry in %ss", type(e).__name__, delay)
+            time.sleep(delay)
+    return fetch(url, **kw)
+
+
 def restore_previous(base_url, site_dir, fetch=None):
     """Download older issues listed in the live feed into site_dir (Pages deploys replace the whole site).
 
@@ -33,7 +47,7 @@ def restore_previous(base_url, site_dir, fetch=None):
     """
     fetch = fetch or net.get
     try:
-        root = ET.fromstring(fetch(base_url + "opds.xml"))
+        root = ET.fromstring(_fetch_retry(fetch, base_url + "opds.xml"))
     except net.NotFound:
         log.info("opds: no previous feed (HTTP 404)")
         return
@@ -47,7 +61,7 @@ def restore_previous(base_url, site_dir, fetch=None):
         if not EPUB_RE.match(name) or target.exists():
             continue
         try:
-            target.write_bytes(fetch(base_url + name, max_bytes=20_000_000))
+            target.write_bytes(_fetch_retry(fetch, base_url + name, max_bytes=20_000_000))
         except Exception as e:
             raise RuntimeError("opds: cannot restore %s (%s)" % (name, type(e).__name__)) from None
 

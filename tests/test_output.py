@@ -273,8 +273,9 @@ def test_failed_epub_check_keeps_issue_out_of_site_and_feeds(sandbox, monkeypatc
         assert name not in (site / feed).read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("attempts_failing", [1, 2, 3])
 @pytest.mark.parametrize("failure", ["feed timeout", "issue timeout"])
-def test_archive_outage_aborts_build_and_allows_retry(sandbox, monkeypatch, failure):
+def test_archive_outage_aborts_build_and_allows_retry(sandbox, monkeypatch, failure, attempts_failing):
     archive = sandbox / "live"
     archive.mkdir()
     _touch_issues(archive, range(1, 8))
@@ -282,25 +283,31 @@ def test_archive_outage_aborts_build_and_allows_retry(sandbox, monkeypatch, fail
     now = NOW + timedelta(days=5)
     (archive / "opds.xml").write_text(opds.build_feed(BASE, archive, names, now), encoding="utf-8")
     failed_request = "opds.xml" if failure == "feed timeout" else names[1]
+    remaining = attempts_failing
+    sleeps = []
+    monkeypatch.setattr(opds.time, "sleep", sleeps.append)
 
     def get(url, timeout=0, max_bytes=0):
-        nonlocal failed_request
+        nonlocal remaining
         if not url.startswith(BASE):
             return _fake_get(url, timeout, max_bytes)
         name = url.removeprefix(BASE)
-        if name == failed_request:
-            failed_request = None
+        if name == failed_request and remaining:
+            remaining -= 1
             raise net.FetchError("TimeoutError")
         return (archive / name).read_bytes()
 
     monkeypatch.setattr(net, "get", get)
-    with pytest.raises(RuntimeError, match="opds:"):
-        build.build(now)
     site = sandbox / "_site"
-    assert not (site / "opds.xml").exists()
-    assert not (site / "opds-api.xml").exists()
-
-    build.build(now)
+    if attempts_failing > len(opds.RETRY_DELAYS):  # every attempt failed: abort, a manual rerun recovers
+        with pytest.raises(RuntimeError, match="opds:"):
+            build.build(now)
+        assert not (site / "opds.xml").exists()
+        assert not (site / "opds-api.xml").exists()
+        build.build(now)
+    else:  # short blip: the retries recover within the same run
+        build.build(now)
+    assert sleeps == list(opds.RETRY_DELAYS[:attempts_failing])
     expected = {opds.epub_name(now.date()), *names[:6]}
     assert {p.name for p in site.glob("*.epub")} == expected
     for name in names[:6]:
