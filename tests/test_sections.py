@@ -21,6 +21,8 @@ def _rss(*entries):
 
 
 def _feed_get(url, timeout=0, max_bytes=0):
+    if url.endswith("/opds.xml"):
+        return b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
     if "anthropic" in url:  # date-only feed: the 04:10 run on 14/11 shows posts dated 12/11 (UTC);
         # 13/11 posts may still appear later that day, so they wait for the 15/11 issue.
         return _rss(("Wait", "Fri, 13 Nov 2026 00:00:00 +0000"), ("Claude news", "Thu, 12 Nov 2026 00:00:00 +0000"),

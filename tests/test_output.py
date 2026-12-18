@@ -3,8 +3,10 @@ import json
 import logging
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError
 
 import pytest
 
@@ -15,6 +17,7 @@ FX = Path(__file__).parent / "fixtures"
 NOW = datetime(2026, 11, 3, 4, 10, tzinfo=VN)
 BASE = "https://example.github.io/x3-daily/"
 ICS_URL = "https://calendar.example.com/private/very-secret-token/basic.ics"
+RUN_X3BOOK = build._run_x3book
 
 
 def _sample_brief(**kw):
@@ -146,16 +149,19 @@ def test_restore_previous_only_downloads_valid_names_from_base_url(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["bao-sang-20261101.epub"]
 
 
-def test_restore_previous_ignores_fetch_errors(tmp_path):
-    def boom(url, max_bytes=0):
-        raise net.FetchError("down")
+def test_restore_previous_allows_first_publish(tmp_path, monkeypatch):
+    def missing(req, timeout):
+        raise HTTPError(req.full_url, 404, "Not Found", {}, None)
 
-    opds.restore_previous(BASE, tmp_path, fetch=boom)
+    monkeypatch.setattr(net.urllib.request, "urlopen", missing)
+    opds.restore_previous(BASE, tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 
 # ---- end to end with mocked network ----
 def _fake_get(url, timeout=0, max_bytes=0):
+    if url == BASE + "opds.xml":
+        return b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
     if "pnj.io" in url:
         return (FX / "pnj.json").read_bytes()
     if "open-meteo" in url:
@@ -238,9 +244,69 @@ def test_private_brief_is_rewritten_when_calendar_fetch_fails(sandbox, monkeypat
 
 def test_end_to_end_survives_every_source_failing(sandbox, monkeypatch):
     def down(url, timeout=0, max_bytes=0):
+        if url == BASE + "opds.xml":
+            return _fake_get(url)
         raise net.FetchError("offline")
 
     monkeypatch.setattr(net, "get", down)
     build.build(NOW)
     data = json.loads((sandbox / "_site" / "brief.json").read_text(encoding="utf-8"))
     assert set(data) == {"v", "generated", "quote"}  # only the offline quote remains
+
+
+def test_failed_epub_check_keeps_issue_out_of_site_and_feeds(sandbox, monkeypatch):
+    def fake_run(cmd, **kwargs):
+        if cmd[2:4] == ["x3book", "tune"]:
+            Path(cmd[-1]).write_bytes(b"rejected epub")
+            return SimpleNamespace(returncode=0)
+        assert cmd[2:4] == ["x3book", "check"]
+        return SimpleNamespace(returncode=1, stderr="invalid EPUB", stdout="")
+
+    monkeypatch.setattr(build, "_run_x3book", RUN_X3BOOK)
+    monkeypatch.setattr(build.subprocess, "run", fake_run)
+    build.build(NOW)
+
+    site = sandbox / "_site"
+    name = opds.epub_name(NOW.date())
+    assert not (site / name).exists()
+    for feed in ("opds.xml", "opds-api.xml"):
+        assert name not in (site / feed).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("failure", ["feed timeout", "issue timeout"])
+def test_archive_outage_aborts_build_and_allows_retry(sandbox, monkeypatch, failure):
+    archive = sandbox / "live"
+    archive.mkdir()
+    _touch_issues(archive, range(1, 8))
+    names = opds.prune(archive)
+    now = NOW + timedelta(days=5)
+    (archive / "opds.xml").write_text(opds.build_feed(BASE, archive, names, now), encoding="utf-8")
+    failed_request = "opds.xml" if failure == "feed timeout" else names[1]
+
+    def get(url, timeout=0, max_bytes=0):
+        nonlocal failed_request
+        if not url.startswith(BASE):
+            return _fake_get(url, timeout, max_bytes)
+        name = url.removeprefix(BASE)
+        if name == failed_request:
+            failed_request = None
+            raise net.FetchError("TimeoutError")
+        return (archive / name).read_bytes()
+
+    monkeypatch.setattr(net, "get", get)
+    with pytest.raises(RuntimeError, match="opds:"):
+        build.build(now)
+    site = sandbox / "_site"
+    assert not (site / "opds.xml").exists()
+    assert not (site / "opds-api.xml").exists()
+
+    build.build(now)
+    expected = {opds.epub_name(now.date()), *names[:6]}
+    assert {p.name for p in site.glob("*.epub")} == expected
+    for name in names[:6]:
+        assert (site / name).read_bytes() == (archive / name).read_bytes()
+    for feed in ("opds.xml", "opds-api.xml"):
+        xml = (site / feed).read_text(encoding="utf-8")
+        entries = ET.fromstring(xml).findall(opds.ATOM + "entry")
+        assert len(entries) == len(expected)
+        assert all(name in xml for name in expected)

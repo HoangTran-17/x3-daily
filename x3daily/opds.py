@@ -29,14 +29,18 @@ def restore_previous(base_url, site_dir, fetch=None):
     """Download older issues listed in the live feed into site_dir (Pages deploys replace the whole site).
 
     Only the file name from the feed is used (matched against EPUB_RE); the host always comes
-    from base_url. Any failure is ignored: the issue is simply lost.
+    from base_url. A missing feed allows the first deploy; other failures abort the build.
     """
     fetch = fetch or net.get
     try:
         root = ET.fromstring(fetch(base_url + "opds.xml"))
-    except Exception as e:
-        log.warning("opds: previous feed not available (%s)", type(e).__name__)
+    except net.NotFound:
+        log.info("opds: no previous feed (HTTP 404)")
         return
+    except Exception as e:
+        raise RuntimeError("opds: cannot read previous feed (%s)" % type(e).__name__) from None
+    if root.tag != ATOM + "feed":
+        raise RuntimeError("opds: previous catalog is not an Atom feed")
     for link in root.iter(ATOM + "link"):
         name = (link.get("href") or "").rsplit("/", 1)[-1]
         target = Path(site_dir) / name
@@ -45,7 +49,7 @@ def restore_previous(base_url, site_dir, fetch=None):
         try:
             target.write_bytes(fetch(base_url + name, max_bytes=20_000_000))
         except Exception as e:
-            log.warning("opds: cannot restore %s (%s)", name, type(e).__name__)
+            raise RuntimeError("opds: cannot restore %s (%s)" % (name, type(e).__name__)) from None
 
 
 def prune(site_dir, keep=EPUB_KEEP):

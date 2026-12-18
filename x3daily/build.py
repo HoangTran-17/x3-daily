@@ -6,7 +6,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from . import brief, calendar_ics, epub, fuel, fx, gold, laixe, news, opds, quotes, translate, weather
 from .config import NEWS_HEADLINE_SECTION, DEFAULT_BASE_URL, DEFAULT_DEVICE_BASE_URL, DEVICE_HREF_SUFFIX, GOLD_CSV, PRIVATE_DIR, QUOTES_FILE, SITE_DIR, VN, WORK_DIR
@@ -109,10 +111,13 @@ def build_epub(now, wx, price, hist, block, items, quote, base_url, rates=None, 
     name = opds.epub_name(today)
     try:
         epub.build(raw, today, wx, price, hist, block or {}, items, quote, rates, fuel_price, quiz)
-        if _run_x3book(raw, SITE_DIR / name):
-            log.info("epub: %s written", name)
-        else:
-            log.warning("epub: today's issue skipped")
+        with tempfile.TemporaryDirectory(dir=WORK_DIR) as staging:
+            candidate = Path(staging) / name
+            if _run_x3book(raw, candidate):
+                candidate.replace(SITE_DIR / name)
+                log.info("epub: %s written", name)
+            else:
+                log.warning("epub: today's issue skipped")
     except Exception as e:
         log.warning("epub: today's issue skipped (%s)", type(e).__name__)
     opds.restore_previous(base_url, SITE_DIR)
