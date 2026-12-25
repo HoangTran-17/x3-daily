@@ -183,3 +183,92 @@ def test_epub_marks_untranslated_news(sandbox):
     build.build(NOW)
     page = _news_page(sandbox)
     assert page.count("<h2>") >= 1 and page.count("(chưa dịch)") == page.count("<h2>")
+
+
+# ---- Broken translations: real lines from the 20/12, 25/12 and 26/12/2026 issues ----
+BROKEN_LINES = [
+    "Nhan vien FAA cho rang AI gay bo roi cho kiem soat vien khong luu",
+    "Nam 20 ஆண்டுகள் phat trien cua AI va su gia tang cua phan ung trai chieu",
+    "Lo hieu nang moi trong plugins sao luu Acronis cPanel bi khai thác",
+    "Hoi ban le Scotland nhan manh mua sam dip Giang Sinh muon la rat quan trong",
+    "Nexi xac nhận vu ro rỉ du lieu the thanh toan va ma CVV",
+    "Adminer sua loi RCV nghiem trọng nhung ban Docker van chua duoc va",
+    "Jensen Huang va mat toi cua huyen thoai sang lap Nvidia",
+    "Thu thuat mang ung dung YouTube len nhieu dong xe o to hon",
+]
+GOOD_LINES = [
+    "Rabbit R1 tái sinh với bản cập nhật phần mềm OS3",
+    "Google Antigravity đặt lại hạn mức Gemini làm quà tặng bất ngờ",
+    "Tòa án Hà Lan cấm kính thông minh Meta",
+    "Tác nhân ARTEX mạo danh đại tá Không quân để đăng ký trên nền tảng",
+    "Google ra Gemini cho Android",  # short, correct without any diacritic
+    "OpenAI, Anthropic, Nvidia",  # names only
+    "The Verge: What to expect from the da Vinci exhibit",  # English kept as is
+    "Chip μ-LED 5 µm",
+    "",
+]
+
+
+@pytest.mark.parametrize("line", BROKEN_LINES)
+def test_is_broken_flags_real_bad_lines(line):
+    assert translate.is_broken(line)
+
+
+@pytest.mark.parametrize("line", GOOD_LINES)
+def test_is_broken_accepts_good_lines(line):
+    assert not translate.is_broken(line)
+
+
+def test_is_broken_accepts_script_present_in_source():
+    line = "Hãng 深度 ra mắt mô hình mới"
+    assert translate.is_broken(line)
+    assert not translate.is_broken(line, "深度 releases a new model")
+
+
+def _reply(*entries):
+    text = json.dumps([{"i": i, "t": t, "s": s} for i, t, s in entries], ensure_ascii=False)
+    return json.dumps({"candidates": [{"content": {"parts": [{"text": text}]}}]}).encode()
+
+
+GOOD = (0, "Rabbit R1 tái sinh với bản cập nhật phần mềm OS3", "Thiết bị AI Rabbit R1 nhận bản cập nhật lớn.")
+BAD = (1, BROKEN_LINES[0], "Tóm tắt đủ dấu nhưng tiêu đề bị hỏng.")
+
+
+def test_broken_entry_is_asked_again_alone():
+    replies, sent = [_reply(GOOD, BAD), _reply((1, "Tiêu đề đã có dấu", "Tóm tắt đã có dấu."))], []
+
+    def post(req):
+        sent.append([x["i"] for x in json.loads(json.loads(req.data)["contents"][0]["parts"][0]["text"])])
+        return replies.pop(0)
+
+    out = translate.translate_items(RAW, KEY, post=post)
+    assert sent == [[0, 1], [1]]
+    assert [(e["i"], e["t"]) for e in out] == [(0, GOOD[1]), (1, "Tiêu đề đã có dấu")]
+
+
+def test_still_broken_entry_keeps_english_original(tmp_path, monkeypatch):
+    calls = []
+
+    def post(req):
+        calls.append(1)
+        return _reply(GOOD, BAD) if len(calls) == 1 else _reply(BAD)
+
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    monkeypatch.setattr(translate, "_post", post)
+    assert translate.run(_work(tmp_path)) == 0
+    vi = json.loads((tmp_path / "news_vi.json").read_text(encoding="utf-8"))
+    assert len(calls) == 1 + translate.QUALITY_RETRIES
+    assert [e["link"] for e in vi] == [RAW[0]["link"]]
+
+
+def test_failed_quality_retry_keeps_good_entries():
+    calls = []
+
+    def post(req):
+        calls.append(1)
+        if len(calls) > 1:
+            raise translate.TranslateError("HTTP 429")
+        return _reply(GOOD, BAD)
+
+    assert [e["i"] for e in translate.translate_items(RAW, KEY, post=post)] == [0]
+    assert len(calls) == 2

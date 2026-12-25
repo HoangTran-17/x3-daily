@@ -61,7 +61,7 @@ python -m pytest -q              # test offline
 ### Tạo `GOOGLE_API_KEY` (Gemini API, free tier)
 
 - Tạo key ở Google AI Studio bằng account Google cá nhân. Free tier không cần bật billing.
-- Model mặc định `gemini-3.5-flash-lite` (đổi bằng repo variable `GEMINI_MODEL`: Settings → Secrets and variables → Actions → Variables). Mỗi ngày 1 request cho mọi tin tiếng Anh (tối đa 13 tin).
+- Model mặc định `gemini-3.5-flash-lite` (đổi bằng repo variable `GEMINI_MODEL`: Settings → Secrets and variables → Actions → Variables). Mỗi ngày 1 request cho mọi tin tiếng Anh. Tin trả về mất dấu hoặc lẫn chữ lạ được dịch lại tối đa 2 lần, vẫn hỏng thì giữ tiếng Anh.
 - Free tier: Google có thể dùng nội dung gửi lên để cải thiện sản phẩm. Nội dung gửi đi chỉ là tin RSS công khai.
 - Key chỉ gửi trong header `x-goog-api-key`. Log chỉ in mã HTTP khi lỗi (429 = hết quota, 400/403 = key sai).
 - Bước lỗi thì exit 1, workflow vẫn tiếp tục (`continue-on-error`).
