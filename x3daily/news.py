@@ -3,14 +3,15 @@ import html
 import json
 import logging
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
-from . import net
-from .config import NEWS_MAX, NEWS_SECTIONS, NEWS_SUMMARY_MAX, NEWS_TITLE_MAX, NEWS_WINDOW_HOURS
+from . import net, rank
+from .config import MERGE_MAX_GAP_HOURS, NEWS_MAX, NEWS_RANK_POOL, NEWS_SECTIONS, NEWS_SUMMARY_MAX, NEWS_TITLE_MAX, NEWS_WINDOW_HOURS
 from .vi import truncate
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ class Item:
     source: str
     summary: str = ""
     section: str = NEWS_SECTIONS[0]["file"]
+    also: list = field(default_factory=list)  # other outlets that reported the same event
 
 
 def _text(el):
@@ -128,12 +130,43 @@ def parse_feed(raw, source):
 
 
 def _norm(title):
-    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+    # Unicode aware: Vietnamese letters must survive ("giá vàng" is not "gi v ng").
+    return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFC", title).lower()))
 
 
-def _similar(a, b):
-    wa, wb = set(_norm(a).split()), set(_norm(b).split())
-    return bool(wa and wb) and len(wa & wb) / len(wa | wb) >= 0.7
+_STOPWORDS = frozenset("""the a an of to in for on and with as by from is are at its it be has have that this after
+into over""".split())
+# Never count as a name when matching two outlets.
+_FILLER = frozenset("new how why what will can now says say just more than biggest best first year years".split())
+_NUMBER_RE = re.compile(r"\d+(?:[./,:-]\d+)*")  # keeps dates, scores and CVE numbers whole
+
+
+def _publisher(source):
+    return source.split()[0]  # "VnExpress Số hóa" and "VnExpress" are one newsroom
+
+
+def same_event(a, b):
+    """Strict match for merging two items: a missed duplicate is better than a lost story."""
+    if a.link == b.link:
+        return True
+    if abs(a.published - b.published) > timedelta(hours=MERGE_MAX_GAP_HOURS):
+        return False
+    # Different dates, scores, amounts: "giá vàng 1/1" is not "giá vàng 2/1".
+    na, nb = set(_NUMBER_RE.findall(a.title)), set(_NUMBER_RE.findall(b.title))
+    if na and nb and not (na <= nb or nb <= na):
+        return False
+    wa, wb = set(_norm(a.title).split()) - _STOPWORDS, set(_norm(b.title).split()) - _STOPWORDS
+    if not wa or not wb:
+        return False
+    ratio = len(wa & wb) / len(wa | wb)
+    if wa <= wb or wb <= wa:
+        return ratio >= 0.7
+    # Both titles have their own words. Nearly the same sentence with a swapped word is usually
+    # another match, price or company; one newsroom rarely reports one event twice.
+    if ratio >= 0.6 or _publisher(a.source) == _publisher(b.source) or is_vietnamese(a) or is_vietnamese(b):
+        return False
+    names = {w for w in wa & wb if len(w) > 2 and not w.isdigit()} - _GENERIC - _FILLER
+    return len(names) >= 3 and ratio >= 0.27
 
 
 # Words that many unrelated headlines share. A story match needs names (vendor, product, CVE number).
@@ -152,10 +185,8 @@ def _same_story(a, b):
     return len(names) >= 2 or (len(names) >= 1 and len(shared) >= 3)
 
 
-def select(items, now, limit=NEWS_MAX, window_hours=NEWS_WINDOW_HOURS, reject=None, same_story=False):
-    """Newest first, only items from the last `window_hours`, without ads or duplicate links/titles.
-    `reject(item)` is a costly check, called only for items that would otherwise be chosen.
-    `same_story` also drops an item that covers the same story as a chosen one (see `_same_story`)."""
+def _fresh(items, now, window_hours):
+    """Items from the last `window_hours` without ads, newest first."""
     cutoff = now - timedelta(hours=window_hours)
     fresh = []
     for i in items:
@@ -166,17 +197,39 @@ def select(items, now, limit=NEWS_MAX, window_hours=NEWS_WINDOW_HOURS, reject=No
             continue
         fresh.append(i)
     fresh.sort(key=lambda i: i.published, reverse=True)
+    return fresh
+
+
+def _note_source(kept, dup):
+    if _publisher(dup.source) != _publisher(kept.source) and dup.source not in kept.also:
+        kept.also.append(dup.source)
+        log.info("news: merged [%s] %s -> [%s] %s", dup.source, dup.title, kept.source, kept.title)
+
+
+def select(items, now, limit=NEWS_MAX, window_hours=NEWS_WINDOW_HOURS, reject=None, same_story=False,
+           prior=(), scores=None):
+    """Newest first, only items from the last `window_hours`, without ads or duplicate events.
+    `reject(item)` is a costly check, called only for items that would otherwise be chosen.
+    An item about the same event (see `same_event`) as a chosen one, or as one in `prior` (earlier
+    sections), is merged into it: its source is added to `also`.
+    `same_story` also drops, without merging, an item that looks like the story of a chosen one
+    (see `_same_story`). `scores` {link: number} ranks higher scores first."""
+    fresh = _fresh(items, now, window_hours)
+    if scores:
+        fresh.sort(key=lambda i: scores.get(i.link, rank.NEUTRAL), reverse=True)  # stable: ties stay newest first
     chosen = []
     for it in fresh:
-        if any(it.link == c.link or _similar(it.title, c.title) or (same_story and _same_story(it.title, c.title))
-               for c in chosen):
+        kept = next((c for c in [*prior, *chosen] if same_event(it, c)), None)
+        if kept:
+            _note_source(kept, it)
+            continue
+        # A full section still walks the rest of the list to find other sources of chosen items.
+        if len(chosen) >= limit or (same_story and any(_same_story(it.title, c.title) for c in chosen)):
             continue
         if reject and reject(it):
             log.info("news: paid article dropped: %s", it.title)
             continue
         chosen.append(it)
-        if len(chosen) == limit:
-            break
     return chosen
 
 
@@ -186,7 +239,7 @@ def is_vietnamese(item):
 
 def collect(now):
     """Fetch every configured feed, section by section; a failing feed is skipped."""
-    chosen = []
+    fetched = []
     for sec in NEWS_SECTIONS:
         items = []
         for f in sec["feeds"]:
@@ -199,11 +252,15 @@ def collect(now):
                 # A date without a time parses as 00:00 UTC. Treat it as the end of that day so
                 # each post lands in exactly one issue (the next one), never in two or none.
                 got = [replace(i, published=i.published + timedelta(days=1)) for i in got]
-            items += got
-        for it in select(items, now, sec["max"], reject=is_paid_vnexpress,
-                          same_story=sec.get("same_story", False)):
-            it.section = sec["file"]
-            chosen.append(it)
+            items += [replace(i, section=sec["file"]) for i in got]
+        fetched.append((sec, items))
+    scores = {}
+    if rank.enabled():
+        scores = rank.score([i for _, items in fetched for i in _fresh(items, now, NEWS_WINDOW_HOURS)[:NEWS_RANK_POOL]])
+    chosen = []
+    for sec, items in fetched:
+        chosen += select(items, now, sec["max"], reject=is_paid_vnexpress,
+                         same_story=sec.get("same_story", False), prior=chosen, scores=scores)
     return chosen
 
 
@@ -222,7 +279,7 @@ def save_items(path, items):
 def load_items(path):
     data = json.loads(path.read_text(encoding="utf-8"))
     return [Item(d["title"], d["link"], datetime.fromisoformat(d["published"]), d["source"], d.get("summary", ""),
-                 d.get("section", NEWS_SECTIONS[0]["file"])) for d in data]
+                 d.get("section", NEWS_SECTIONS[0]["file"]), d.get("also", [])) for d in data]
 
 
 def apply_vi(items, vi_data):

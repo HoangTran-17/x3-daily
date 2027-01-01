@@ -86,6 +86,11 @@ NEWS_MAX = 5  # default for news.select
 NEWS_WINDOW_HOURS = 24
 NEWS_TITLE_MAX = 90
 NEWS_SUMMARY_MAX = 300
+MERGE_MAX_GAP_HOURS = 24  # two items further apart are never merged as one event
+# Optional Gemini ranking of the news (x3daily/rank.py). Off by default; env X3_RANK=1/0 overrides.
+# Needs GOOGLE_API_KEY in the step that runs collect-news. Any failure keeps the newest-first order.
+NEWS_RANK_ENABLED = False
+NEWS_RANK_POOL = 15  # newest items per section sent for scoring
 
 # Optional translation (secret GOOGLE_API_KEY). Free tier of the Gemini API needs no billing.
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"

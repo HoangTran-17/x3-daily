@@ -98,7 +98,8 @@ def _news_page(title, news):
     for item, t, summary, translated in news:
         body += "<h2>%s%s</h2>" % (escape(t), "" if translated else " (chưa dịch)")
         # The X3 cannot open links and long URLs overflow the line, so only the source name is shown.
-        body += "<p>%s(%s)</p>" % (escape(summary) + " " if summary else "", escape(item.source))
+        source = item.source + ("; cùng tin: " + ", ".join(item.also) if item.also else "")
+        body += "<p>%s(%s)</p>" % (escape(summary) + " " if summary else "", escape(source))
     return _page(title, body)
 
 

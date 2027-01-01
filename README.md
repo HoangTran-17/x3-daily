@@ -144,6 +144,21 @@ Sửa nguồn và số tin trong `NEWS_SECTIONS` (`x3daily/config.py`). Mỗi m�
 - Feed này chỉ có ngày, không có giờ. Bài ngày D được coi là cuối ngày D, nên xuất hiện đúng 1 lần, trễ khoảng 1 ngày.
 - Tin quảng cáo kiểu vé sự kiện TechCrunch bị lọc theo từ khoá tiếng Anh. Bài PR trên VnExpress chưa lọc.
 
+#### Gộp tin trùng
+
+Hai tin về cùng sự kiện (`news.same_event`) được gộp: giữ 1 tin, EPUB ghi "(nguồn; cùng tin: nguồn khác)".
+Quy tắc thiên về bỏ sót hơn gộp nhầm: tin cách nhau quá 24 giờ, khác số/ngày/tỷ số, hoặc gần y hệt nhưng đổi 1 từ
+thì không gộp. Tin viết khác hẳn câu chữ sẽ bị sót. Mục `same_story` vẫn bỏ thêm tin "trông giống" như trước
+(không ghi "cùng tin").
+
+#### Chấm điểm bằng Gemini (mặc định TẮT)
+
+- Bật: `NEWS_RANK_ENABLED = True` trong `x3daily/config.py` (hoặc env `X3_RANK=1`), và bước chạy `collect-news`
+  phải có env `GOOGLE_API_KEY` (workflow hiện chưa truyền). Tốn thêm 1 request mỗi ngày.
+- Chỉ gửi tiêu đề và tóm tắt tin RSS công khai. Lỗi, hết quota, JSON sai hoặc thiếu quá nửa số điểm thì chọn
+  tin mới nhất như cũ. Tin thiếu điểm nhận điểm 50.
+- Tin chứa câu giống lệnh không được gửi đi. Bộ lọc theo mẫu câu, không bắt được mọi cách viết.
+
 ### Tỷ giá: Vietcombank
 
 - Nguồn: `https://www.vietcombank.com.vn/api/exchangerates?date=YYYY-MM-DD` (JSON, không có tài liệu chính thức).
