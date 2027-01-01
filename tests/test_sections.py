@@ -203,6 +203,25 @@ def _tech_titles():
     return [i.title for i in news.collect(NOW) if i.section == "cong-nghe"]
 
 
+def test_malformed_feed_link_drops_only_one_item(monkeypatch):
+    published = "Sat, 14 Nov 2026 03:00:00 +0700"
+    rss = _rss_links([("Bad", "https://[invalid", published), ("Good", "https://ex.com/2", published)])
+    monkeypatch.setattr(net, "get", lambda url: rss)
+    assert [it.title for it in news.collect(NOW)] == ["Good"]
+
+
+def test_date_only_overflow_drops_only_one_item(monkeypatch):
+    rss = _rss(("Bad", "9999-12-31"), ("Good", "2026-11-12"))
+    monkeypatch.setattr(net, "get", lambda url: rss if "anthropic" in url else b"<rss/>")
+    assert [it.title for it in news.collect(NOW)] == ["Good"]
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity"])
+def test_fx_ignores_non_finite_rate(bad):
+    data = {"Data": [{"currencyCode": "USD", "sell": bad}, {"currencyCode": "EUR", "sell": "30000"}]}
+    assert fx.parse_vcb(json.dumps(data)) == {"EUR": Decimal("30000")}
+
+
 def test_vnexpress_paid_article_is_dropped(monkeypatch):
     monkeypatch.setattr(net, "get", _vnx_get({"https://vnexpress.net/may-loc-1.html": VNX_PR_PAGE,
                                               "https://vnexpress.net/chip-2.html": VNX_NEWS_PAGE}))

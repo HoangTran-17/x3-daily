@@ -24,6 +24,8 @@ def load(path=LAIXE_FILE):
     a wrong answer must never reach the reader, so the whole section is dropped instead."""
     questions = json.loads(path.read_text(encoding="utf-8"))["questions"]
     for q in questions:
+        if not isinstance(q.get("de"), str) or not q["de"].strip():
+            raise ValueError("question %s: missing text" % q.get("n"))
         if len(q["da"]) < 2 or sum(1 for a in q["da"] if a["ok"] is True) != 1:
             raise ValueError("question %s: needs >= 2 options and exactly one answer" % q.get("n"))
         # The answer page prints the option text only, so its "N. " prefix must be the option number.

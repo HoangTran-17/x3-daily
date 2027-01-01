@@ -76,7 +76,8 @@ def score(items, post=None):
         }
         req = urllib.request.Request(
             GEMINI_URL.format(model=translate._model()), data=json.dumps(body).encode("utf-8"), method="POST",
-            headers={"Content-Type": "application/json", "x-goog-api-key": key, "User-Agent": USER_AGENT})
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
+        req.add_unredirected_header("x-goog-api-key", key)
         scores = parse_scores((post or translate._post)(req), len(items))
         for n in flagged:
             scores.pop(n, None)

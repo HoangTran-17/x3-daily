@@ -4,6 +4,7 @@ import gzip
 import io
 import urllib.error
 import urllib.request
+import zlib
 
 from .config import HTTP_TIMEOUT, USER_AGENT
 
@@ -33,7 +34,7 @@ def get(url, timeout=HTTP_TIMEOUT, max_bytes=5_000_000):
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:
                 data = g.read(max_bytes + 1)
-        except (OSError, EOFError):
+        except (OSError, EOFError, zlib.error):
             raise FetchError("bad gzip body") from None
         if len(data) > max_bytes:
             raise FetchError("response too large")

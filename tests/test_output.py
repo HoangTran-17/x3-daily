@@ -1,4 +1,5 @@
 """Offline tests for brief.json, EPUB, OPDS and the end-to-end build (network mocked)."""
+import io
 import json
 import logging
 import xml.etree.ElementTree as ET
@@ -149,6 +150,22 @@ def test_restore_previous_only_downloads_valid_names_from_base_url(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["bao-sang-20261101.epub"]
 
 
+@pytest.mark.parametrize("replies, kept", [([b"PK", b"PK34"], b"PK34"), ([b"PK", b"PK3", b"PK"], b"PK3")])
+def test_restore_retries_truncated_issue_without_stopping_the_build(tmp_path, monkeypatch, replies, kept):
+    monkeypatch.setattr(opds.time, "sleep", lambda s: None)
+    name = "bao-sang-20261101.epub"
+    feed = f'<feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="{name}" length="4"/></entry></feed>'
+    opds.restore_previous(BASE, tmp_path, fetch=lambda url, **kw: feed.encode() if url.endswith("opds.xml") else replies.pop(0))
+    assert (tmp_path / name).read_bytes() == kept
+
+
+def test_get_wraps_corrupt_deflate_stream(monkeypatch):
+    data = b"\x1f\x8b\x08" + bytes(7) + b"\x07"
+    monkeypatch.setattr(net.urllib.request, "urlopen", lambda req, timeout: io.BytesIO(data))
+    with pytest.raises(net.FetchError):
+        net.get(BASE)
+
+
 def test_restore_previous_allows_first_publish(tmp_path, monkeypatch):
     def missing(req, timeout):
         raise HTTPError(req.full_url, 404, "Not Found", {}, None)
@@ -252,6 +269,45 @@ def test_end_to_end_survives_every_source_failing(sandbox, monkeypatch):
     build.build(NOW)
     data = json.loads((sandbox / "_site" / "brief.json").read_text(encoding="utf-8"))
     assert set(data) == {"v", "generated", "quote"}  # only the offline quote remains
+
+
+@pytest.mark.parametrize("bad", [b"day,buy,sell\n2026-11-01,13100,13500\n", b"date,buy,sell\n\xff"])
+def test_unreadable_history_is_not_overwritten(sandbox, bad):
+    build.GOLD_CSV.write_bytes(bad)
+    build.build(NOW)
+    assert build.GOLD_CSV.read_bytes() == bad
+    assert (build.SITE_DIR / opds.epub_name(NOW.date())).exists()
+
+
+def test_failed_history_save_still_writes_epub(sandbox, monkeypatch):
+    def fail(path, hist):
+        raise OSError("read-only history")
+
+    monkeypatch.setattr(gold, "save_history", fail)
+    build.build(NOW)
+    assert (build.SITE_DIR / opds.epub_name(NOW.date())).exists()
+    assert json.loads((build.SITE_DIR / "brief.json").read_bytes())["gold"]["sell"] == "138,9"
+
+
+def test_zero_price_does_not_replace_good_price(sandbox, monkeypatch):
+    gold.save_history(build.GOLD_CSV, {NOW.date(): gold.Price(13490, 13890)})
+    monkeypatch.setattr(net, "get", lambda url, **kw: b'{"data":[{"masp":"N24K","giamua":0,"giaban":0}]}'
+                        if "pnj.io" in url else _fake_get(url, **kw))
+    build.build(NOW)
+    assert gold.load_history(build.GOLD_CSV)[NOW.date()] == gold.Price(13490, 13890)
+    assert "gold" not in json.loads((build.SITE_DIR / "brief.json").read_bytes())
+
+
+@pytest.mark.parametrize("data", [None, b"\xff", b"x" * 4096])
+def test_unusable_quote_does_not_stop_build(sandbox, monkeypatch, data):
+    path = sandbox / "quotes.txt"
+    if data is not None:
+        path.write_bytes(data)
+    monkeypatch.setattr(build, "QUOTES_FILE", path)
+    build.build(NOW.replace(hour=9))  # The sample Atom headline is published at 06:30 VN.
+    public = json.loads((build.SITE_DIR / "brief.json").read_bytes())
+    assert "quote" not in public and public["news"]
+    assert (build.SITE_DIR / opds.epub_name(NOW.date())).exists()
 
 
 def test_failed_epub_check_keeps_issue_out_of_site_and_feeds(sandbox, monkeypatch):

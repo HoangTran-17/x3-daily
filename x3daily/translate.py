@@ -66,9 +66,11 @@ def build_request(raw_items, key, prompt):
         "generationConfig": {"responseMimeType": "application/json", "responseSchema": RESPONSE_SCHEMA,
                              "temperature": 0.2},
     }
-    return urllib.request.Request(
+    req = urllib.request.Request(
         GEMINI_URL.format(model=_model()), data=json.dumps(body).encode("utf-8"), method="POST",
-        headers={"Content-Type": "application/json", "x-goog-api-key": key, "User-Agent": USER_AGENT})
+        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
+    req.add_unredirected_header("x-goog-api-key", key)
+    return req
 
 
 def _post(req):
@@ -114,6 +116,8 @@ def is_broken(text, source=""):
     """
     text = unicodedata.normalize("NFC", text)
     for c in text:
+        if "\ud800" <= c <= "\udfff":
+            return True
         if c.isalpha() and c not in source and not unicodedata.name(c, "").startswith(("LATIN", "GREEK", "MICRO")):
             return True
     words = re.findall(r"[^\W\d_]+", text.lower())
@@ -150,6 +154,8 @@ def translate_items(raw_items, key, post=None, sleep=time.sleep):
         sources = {item.get("i"): "%s %s" % (item.get("title", ""), item.get("summary", "")) for item in pending}
         broken = set()
         for e in entries:
+            if attempt and e["i"] not in sources:
+                continue
             src = sources.get(e["i"], "")
             if is_broken(e["t"], src) or is_broken(e["s"], src):
                 broken.add(e["i"])

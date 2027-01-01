@@ -125,6 +125,11 @@ def parse_feed(raw, source):
     for title, link, date, summ in items:
         title = _strip_html(title)
         if title and link.startswith(("http://", "https://")) and date:
+            try:
+                if not urlparse(link).hostname:
+                    continue
+            except ValueError:
+                continue
             out.append(Item(title, link, date, source, truncate(_strip_html(summ), NEWS_SUMMARY_MAX)))
     return out
 
@@ -251,7 +256,8 @@ def collect(now):
             if f.get("date_only"):
                 # A date without a time parses as 00:00 UTC. Treat it as the end of that day so
                 # each post lands in exactly one issue (the next one), never in two or none.
-                got = [replace(i, published=i.published + timedelta(days=1)) for i in got]
+                got = [replace(i, published=i.published + timedelta(days=1)) for i in got
+                       if i.published.date() < datetime.max.date()]
             items += [replace(i, section=sec["file"]) for i in got]
         fetched.append((sec, items))
     scores = {}

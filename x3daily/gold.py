@@ -2,10 +2,12 @@
 import csv
 import json
 import logging
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from . import net
 from .config import GOLD_PERIODS, GOLD_TOLERANCE_DAYS, PNJ_HISTORY_URL, PNJ_RING_CODE, PNJ_RING_NAME, PNJ_URL
@@ -24,7 +26,10 @@ def parse_pnj(raw):
     data = json.loads(raw)
     for row in data["data"]:
         if row.get("masp") == PNJ_RING_CODE:
-            return Price(buy=int(row["giamua"]), sell=int(row["giaban"]))
+            price = Price(buy=int(row["giamua"]), sell=int(row["giaban"]))
+            if min(price.buy, price.sell) <= 0:
+                raise ValueError("unexpected price")
+            return price
     raise ValueError("ring 9999 row not found")
 
 
@@ -87,10 +92,14 @@ def to_million_per_luong(k_per_chi):
 
 
 def load_history(path):
+    """{date: Price}. Bad rows are skipped; an unusable file raises so the caller never saves over it."""
     hist = {}
     try:
-        with open(path, newline="", encoding="utf-8") as f:
-            for row in csv.DictReader(f):
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            rows = csv.DictReader(f)
+            if rows.fieldnames and not {"date", "buy", "sell"} <= set(rows.fieldnames):
+                raise ValueError("unexpected gold.csv header")
+            for row in rows:
                 try:
                     hist[date.fromisoformat(row["date"])] = Price(int(row["buy"]), int(row["sell"]))
                 except (KeyError, TypeError, ValueError):
@@ -101,11 +110,15 @@ def load_history(path):
 
 
 def save_history(path, hist):
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(["date", "buy", "sell"])
-        for d in sorted(hist):
-            w.writerow([d.isoformat(), hist[d].buy, hist[d].sell])
+    # Write a complete file first, then replace the original: a failed write keeps the old history.
+    with tempfile.TemporaryDirectory(dir=Path(path).parent) as staging:
+        candidate = Path(staging) / "gold.csv"
+        with candidate.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f, lineterminator="\n")
+            w.writerow(["date", "buy", "sell"])
+            for d in sorted(hist):
+                w.writerow([d.isoformat(), hist[d].buy, hist[d].sell])
+        candidate.replace(path)
 
 
 def reference(hist, today, days, tolerance=GOLD_TOLERANCE_DAYS):

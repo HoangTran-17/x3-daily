@@ -39,6 +39,27 @@ def _fetch_retry(fetch, url, **kw):
     return fetch(url, **kw)
 
 
+def _fetch_issue(fetch, url, size):
+    """Retry a download whose size differs from the feed. If it never matches, keep the longest copy:
+    one odd old issue must not stop today's build."""
+    partial = []
+
+    def checked(u, **kw):
+        data = fetch(u, **kw)
+        if size and len(data) != int(size):
+            partial.append(data)
+            raise ValueError("unexpected issue size")
+        return data
+
+    try:
+        return _fetch_retry(checked, url, max_bytes=20_000_000)
+    except Exception:
+        if not partial:
+            raise
+        log.warning("opds: %s does not match the size in the feed", url.rsplit("/", 1)[-1])
+        return max(partial, key=len)
+
+
 def restore_previous(base_url, site_dir, fetch=None):
     """Download older issues listed in the live feed into site_dir (Pages deploys replace the whole site).
 
@@ -61,7 +82,7 @@ def restore_previous(base_url, site_dir, fetch=None):
         if not EPUB_RE.match(name) or target.exists():
             continue
         try:
-            target.write_bytes(_fetch_retry(fetch, base_url + name, max_bytes=20_000_000))
+            target.write_bytes(_fetch_issue(fetch, base_url + name, link.get("length")))
         except Exception as e:
             raise RuntimeError("opds: cannot restore %s (%s)" % (name, type(e).__name__)) from None
 

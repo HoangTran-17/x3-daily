@@ -39,6 +39,10 @@ def fit(brief, limit=BRIEF_MAX_BYTES):
             b["events"] = b["events"][:-1]
             if not b["events"]:
                 del b["events"]
+        elif b.get("quote"):
+            # Retry with the original headlines and events if the quote alone is too big.
+            b = dict(brief)
+            del b["quote"]
         else:
             raise ValueError("brief.json cannot fit in %d bytes" % limit)
 

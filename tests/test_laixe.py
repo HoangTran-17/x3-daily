@@ -76,6 +76,13 @@ def test_load_rejects_zero_or_two_answers(tmp_path, oks):
         laixe.load(_write(tmp_path, bad))
 
 
+def test_load_rejects_missing_question_text(tmp_path):
+    bad = json.loads(json.dumps(DATA))
+    del bad[0]["de"]
+    with pytest.raises(ValueError):
+        laixe.load(_write(tmp_path, bad))
+
+
 def test_load_rejects_option_without_its_number(tmp_path):
     bad = json.loads(json.dumps(DATA))
     bad[0]["da"][1]["t"] = "Khác."

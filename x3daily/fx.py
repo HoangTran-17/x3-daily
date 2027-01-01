@@ -21,7 +21,7 @@ def parse_vcb(raw):
                 sell = Decimal(str(row.get("sell")))
             except InvalidOperation:
                 continue
-            if sell > 0:
+            if sell.is_finite() and sell > 0:
                 out[code] = sell
     return out
 

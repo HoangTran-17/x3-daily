@@ -61,6 +61,14 @@ def test_request_sends_key_in_header_only(monkeypatch):
     assert all("link" not in item for item in prompt_items)
 
 
+def test_api_key_is_not_forwarded_on_redirect():
+    req = translate.build_request(RAW, KEY, "p")
+    redirected = translate.urllib.request.HTTPRedirectHandler().redirect_request(
+        req, None, 302, "Found", {}, "https://other.example/")
+    assert req.get_header("X-goog-api-key") == KEY
+    assert not redirected.has_header("X-goog-api-key")
+
+
 def test_bad_model_name_is_rejected(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", "../evil?x=1")
     with pytest.raises(translate.TranslateError):
@@ -244,6 +252,20 @@ def test_broken_entry_is_asked_again_alone():
     out = translate.translate_items(RAW, KEY, post=post)
     assert sent == [[0, 1], [1]]
     assert [(e["i"], e["t"]) for e in out] == [(0, GOOD[1]), (1, "Tiêu đề đã có dấu")]
+
+
+def test_retry_cannot_overwrite_an_already_translated_article():
+    replies = [_reply(GOOD, BAD), _reply((0, "Tiêu đề của bài khác", "Tóm tắt."))]
+    out = translate.translate_items(RAW, KEY, post=lambda req: replies.pop(0))
+    assert [(e["i"], e["t"]) for e in out] == [(0, GOOD[1])]
+
+
+def test_invalid_unicode_does_not_break_translation_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    monkeypatch.setattr(translate, "_post", lambda req: _reply(GOOD, (1, "\ud800", "Broken")))
+    assert translate.run(_work(tmp_path)) == 0
+    vi = json.loads((tmp_path / "news_vi.json").read_bytes())
+    assert [e["link"] for e in vi] == [RAW[0]["link"]]
 
 
 def test_still_broken_entry_keeps_english_original(tmp_path, monkeypatch):

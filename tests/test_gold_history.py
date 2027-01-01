@@ -69,6 +69,28 @@ def test_load_history_skips_incomplete_and_invalid_rows(tmp_path):
     }
 
 
+def test_load_history_accepts_utf8_bom(tmp_path):
+    path = tmp_path / "gold.csv"
+    path.write_text("date,buy,sell\n2026-11-13,13320,13740\n", encoding="utf-8-sig")
+    assert gold.load_history(path) == {TODAY: gold.Price(13320, 13740)}
+
+
+def test_failed_save_preserves_history(tmp_path):
+    path = tmp_path / "gold.csv"
+    original = b"date,buy,sell\n2026-11-13,13320,13740\n"
+    path.write_bytes(original)
+
+    class BadPrice:
+        @property
+        def buy(self):
+            raise OSError("write failed")
+
+    with pytest.raises(OSError):
+        gold.save_history(path, {TODAY: BadPrice()})
+    assert path.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_fmt_signed():
     assert vi.fmt_signed(-2.9) == "-2,9" and vi.fmt_signed(1.25) == "+1,3" and vi.fmt_signed(0) == "0,0"
 

@@ -110,6 +110,16 @@ def test_rank_is_off_by_default(monkeypatch):
     assert not rank.enabled()
 
 
+def test_rank_key_is_not_forwarded_on_redirect(key):
+    requests = []
+    rank.score(ITEMS, post=lambda req: requests.append(req) or reply([]))
+    req = requests[0]
+    redirected = rank.urllib.request.HTTPRedirectHandler().redirect_request(
+        req, None, 302, "Found", {}, "https://other.example/")
+    assert req.get_header("X-goog-api-key") == "fake"
+    assert not redirected.has_header("X-goog-api-key")
+
+
 def test_scores_order_the_selection(key):
     scores = rank.score(ITEMS, post=lambda req: reply([{"i": 0, "score": 10}, {"i": 1, "score": 20}, {"i": 2, "score": 90}]))
     assert news.select(ITEMS, NOW, limit=2, scores=scores) == [ITEMS[2], ITEMS[1]]

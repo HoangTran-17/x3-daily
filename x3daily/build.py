@@ -64,17 +64,30 @@ def build(now):
 
     wx = weather.fetch_all()
 
-    price, hist, block = None, gold.load_history(GOLD_CSV), None
+    price, hist, block, can_save = None, {}, None, True
+    try:
+        hist = gold.load_history(GOLD_CSV)
+    except Exception as e:
+        log.warning("gold: history unreadable, file left untouched (%s)", type(e).__name__)
+        can_save = False
     try:
         price = gold.fetch_price()
         hist[today] = price
-        gold.save_history(GOLD_CSV, hist)
         block = gold.gold_block(price, hist, today)
     except Exception as e:
         log.warning("gold: skipped (%s)", type(e).__name__)
+    if block and can_save:
+        try:
+            gold.save_history(GOLD_CSV, hist)
+        except Exception as e:
+            log.warning("gold: history not saved (%s)", type(e).__name__)
 
     items = _load_news(now)
-    quote = quotes.pick(quotes.load(QUOTES_FILE), today)
+    try:
+        quote = quotes.pick(quotes.load(QUOTES_FILE), today)
+    except (OSError, UnicodeError) as e:
+        log.warning("quotes: skipped (%s)", type(e).__name__)
+        quote = None
     headlines = [t for it, t, _, _ in items if it.section == NEWS_HEADLINE_SECTION]
 
     full = brief.build_brief(now, wx, block, headlines, quote)
